@@ -480,6 +480,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 
 /**
@@ -2047,6 +2048,26 @@ public class ConnectivityService extends IConnectivityManager.Stub
                 @NonNull final Set<Integer> exemptUids)
                 throws SocketException, InterruptedIOException, ErrnoException {
             InetDiagMessage.destroyLiveTcpSockets(ranges, exemptUids);
+        }
+
+        /**
+         * Call {@link InetDiagMessage#destroyLiveTcpSocketsExcludingSystemProtected(
+         * Set, Set, int, IntPredicate)}
+         *
+         * @param ranges target uid ranges
+         * @param exemptUids uids to skip close socket
+         * @param vpnNetId netId of the VPN network whose sockets must still be closed
+         * @param hasRestrictedNetworksPermission predicate checking whether a UID holds restricted
+         *     networks permission
+         */
+        public void destroyLiveTcpSocketsExcludingSystemProtected(
+                @NonNull final Set<Range<Integer>> ranges,
+                @NonNull final Set<Integer> exemptUids,
+                final int vpnNetId,
+                @NonNull final IntPredicate hasRestrictedNetworksPermission)
+                throws SocketException, InterruptedIOException, ErrnoException {
+            InetDiagMessage.destroyLiveTcpSocketsExcludingSystemProtected(
+                    ranges, exemptUids, vpnNetId, hasRestrictedNetworksPermission);
         }
 
         /**
@@ -12184,7 +12205,11 @@ public class ConnectivityService extends IConnectivityManager.Stub
                     for (final int uid: exemptUids) {
                         exemptUidSet.add(uid);
                     }
-                    mDeps.destroyLiveTcpSockets(UidRange.toIntRanges(ranges), exemptUidSet);
+                    mDeps.destroyLiveTcpSocketsExcludingSystemProtected(
+                            UidRange.toIntRanges(ranges),
+                            exemptUidSet,
+                            nai.network.netId,
+                            mPermissionMonitor::hasRestrictedNetworksPermission);
                 } else {
                     mNetd.socketDestroy(toUidRangeStableParcels(ranges), exemptUids);
                 }

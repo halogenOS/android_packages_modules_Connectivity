@@ -494,6 +494,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -2425,6 +2426,11 @@ public class ConnectivityServiceTest {
         public class DestroySocketsWrapper {
             public void destroyLiveTcpSockets(final Set<Range<Integer>> ranges,
                     final Set<Integer> exemptUids){}
+            public void destroyLiveTcpSocketsExcludingSystemProtected(
+                    final Set<Range<Integer>> ranges,
+                    final Set<Integer> exemptUids,
+                    final int vpnNetId,
+                    final IntPredicate hasRestrictedNetworksPermission) {}
             public void destroyLiveTcpSocketsByOwnerUids(final Set<Integer> ownerUids){}
         }
 
@@ -2433,6 +2439,16 @@ public class ConnectivityServiceTest {
                 final Set<Integer> exemptUids) {
             // Call mocked destroyLiveTcpSockets so that test can verify this method call
             mDestroySocketsWrapper.destroyLiveTcpSockets(ranges, exemptUids);
+        }
+
+        @Override @SuppressWarnings("DirectInvocationOnMock")
+        public void destroyLiveTcpSocketsExcludingSystemProtected(
+                final Set<Range<Integer>> ranges,
+                final Set<Integer> exemptUids,
+                final int vpnNetId,
+                final IntPredicate hasRestrictedNetworksPermission) {
+            mDestroySocketsWrapper.destroyLiveTcpSocketsExcludingSystemProtected(
+                    ranges, exemptUids, vpnNetId, hasRestrictedNetworksPermission);
         }
 
         @Override @SuppressWarnings("DirectInvocationOnMock")
@@ -13754,8 +13770,9 @@ public class ConnectivityServiceTest {
         ArgumentCaptor<int[]> exemptUidCaptor = ArgumentCaptor.forClass(int[].class);
 
         if (mDeps.isAtLeastU()) {
-            inOrder.verify(mDestroySocketsWrapper).destroyLiveTcpSockets(
-                    UidRange.toIntRanges(vpnRanges), exemptUidSet);
+            inOrder.verify(mDestroySocketsWrapper).destroyLiveTcpSocketsExcludingSystemProtected(
+                    eq(UidRange.toIntRanges(vpnRanges)), eq(exemptUidSet),
+                    eq(mMockVpn.getNetwork().getNetId()), any());
         } else {
             inOrder.verify(mMockNetd).socketDestroy(eq(toUidRangeStableParcels(vpnRanges)),
                     exemptUidCaptor.capture());
@@ -13773,8 +13790,9 @@ public class ConnectivityServiceTest {
         }
 
         if (mDeps.isAtLeastU()) {
-            inOrder.verify(mDestroySocketsWrapper).destroyLiveTcpSockets(
-                    UidRange.toIntRanges(vpnRanges), exemptUidSet);
+            inOrder.verify(mDestroySocketsWrapper).destroyLiveTcpSocketsExcludingSystemProtected(
+                    eq(UidRange.toIntRanges(vpnRanges)), eq(exemptUidSet),
+                    eq(mMockVpn.getNetwork().getNetId()), any());
         } else {
             inOrder.verify(mMockNetd).socketDestroy(eq(toUidRangeStableParcels(vpnRanges)),
                     exemptUidCaptor.capture());

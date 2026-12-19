@@ -69,6 +69,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 
 /**
@@ -83,6 +84,7 @@ public class InetDiagMessage extends NetlinkMessage {
     private static final int TIMEOUT_MS = 500;
     /** Bitmask position for 'explicitlySelected' in Fwmark.h */
     public static final int EXPLICITLY_SELECTED_BIT_SHIFT = 16;
+    private static final int PROTECTED_FROM_VPN_BIT_SHIFT = 17;
     /** Bitmask position for 'Permission' in Fwmark.h */
     public static final int PERMISSION_SHIFT = 18;
 
@@ -427,6 +429,23 @@ public class InetDiagMessage extends NetlinkMessage {
         return null;
     }
 
+    private static boolean isSystemProtectedNonVpnSocket(
+            @NonNull InetDiagMessage diagMsg,
+            int vpnNetId,
+            @NonNull IntPredicate hasRestrictedNetworksPermission) {
+        if (!hasRestrictedNetworksPermission.test(diagMsg.inetDiagMsg.idiag_uid)) return false;
+        final StructNlAttr attr = findInetDiagMarkAttr(diagMsg);
+        if (attr == null) return false;
+        final Integer fwMark = attr.getValueAsInteger();
+        if (fwMark == null) return false;
+        if ((fwMark & FWMARK_NET_ID_MASK) == vpnNetId) return false;
+        final int requiredMask =
+                (1 << EXPLICITLY_SELECTED_BIT_SHIFT)
+                        | (1 << PROTECTED_FROM_VPN_BIT_SHIFT)
+                        | (convertToNetdPermission(INetd.PERMISSION_SYSTEM) << PERMISSION_SHIFT);
+        return (fwMark & requiredMask) == requiredMask;
+    }
+
     private static boolean isLoopbackAddress(InetAddress addr) {
         if (addr.isLoopbackAddress()) return true;
         if (!(addr instanceof Inet6Address)) return false;
@@ -505,11 +524,51 @@ public class InetDiagMessage extends NetlinkMessage {
      */
     public static void destroyLiveTcpSockets(Set<Range<Integer>> ranges, Set<Integer> exemptUids)
             throws SocketException, InterruptedIOException, ErrnoException {
+        destroyLiveTcpSocketsForUidRanges(ranges, exemptUids, diagMsg -> true);
+    }
+
+    /**
+     * Close tcp sockets that match the following condition
+     *  1. TCP status is one of TCP_ESTABLISHED, TCP_SYN_SENT, and TCP_SYN_RECV
+     *  2. Owner uid of socket is not in the exemptUids
+     *  3. Owner uid of socket is in the ranges
+     *  4. Socket is not loopback
+     *  5. Socket is not adb socket
+     *  6. Socket is not an explicitly selected, system-permitted, VPN-protected socket on a
+     *     non-VPN network owned by a UID with restricted networks permission
+     *
+     * @param ranges target uid ranges
+     * @param exemptUids uids to skip close socket
+     * @param vpnNetId netId of the VPN network whose sockets must still be closed
+     * @param hasRestrictedNetworksPermission predicate checking whether a UID holds restricted
+     *     networks permission
+     */
+    public static void destroyLiveTcpSocketsExcludingSystemProtected(
+            @NonNull Set<Range<Integer>> ranges,
+            @NonNull Set<Integer> exemptUids,
+            int vpnNetId,
+            @NonNull IntPredicate hasRestrictedNetworksPermission)
+            throws SocketException, InterruptedIOException, ErrnoException {
+        Objects.requireNonNull(hasRestrictedNetworksPermission);
+        destroyLiveTcpSocketsForUidRanges(
+                ranges,
+                exemptUids,
+                diagMsg ->
+                        !isSystemProtectedNonVpnSocket(
+                                diagMsg, vpnNetId, hasRestrictedNetworksPermission));
+    }
+
+    private static void destroyLiveTcpSocketsForUidRanges(
+            Set<Range<Integer>> ranges,
+            Set<Integer> exemptUids,
+            @NonNull Predicate<InetDiagMessage> extraFilter)
+            throws SocketException, InterruptedIOException, ErrnoException {
         final long durationMs =
                 destroyLiveTcpSockets(
                         diagMsg ->
                                 !exemptUids.contains(diagMsg.inetDiagMsg.idiag_uid)
-                                        && containsUid(diagMsg, ranges));
+                                        && containsUid(diagMsg, ranges)
+                                        && extraFilter.test(diagMsg));
         Log.d(TAG, "Destroyed live tcp sockets for uids=" + ranges + " exemptUids=" + exemptUids
                 + " in " + durationMs + "ms");
     }
